@@ -1,23 +1,24 @@
-import { useState } from "react";
-import { useListUsers } from "@workspace/api-client-react";
+import { useState, useMemo } from "react";
 import { Link } from "wouter";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Search, ChevronRight } from "lucide-react";
 import { formatUGX, formatRelativeTime } from "@/lib/utils";
-import { useDebounce } from "@/hooks/use-debounce";
+import { useAllUsers } from "@/lib/firebase-hooks";
 
 export default function UsersList() {
   const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounce(search, 500);
+  const { users, loading } = useAllUsers();
 
-  const { data, isLoading } = useListUsers({ 
-    search: debouncedSearch || undefined,
-    limit: 50 
-  });
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return q
+      ? users.filter((u) => u.name?.toLowerCase().includes(q) || u.phone?.includes(q))
+      : users;
+  }, [users, search]);
 
   return (
     <div className="space-y-6 h-full flex flex-col">
@@ -30,7 +31,7 @@ export default function UsersList() {
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
             type="search"
-            placeholder="Search name or phone..."
+            placeholder="Search name or phone…"
             className="pl-9 bg-white"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -44,98 +45,64 @@ export default function UsersList() {
             <TableHeader className="sticky top-0 z-10 shadow-sm">
               <TableRow>
                 <TableHead>Customer</TableHead>
-                <TableHead>Contact</TableHead>
+                <TableHead>Phone</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Rides</TableHead>
+                <TableHead className="text-right">Total Spent</TableHead>
                 <TableHead>Last Seen</TableHead>
-                <TableHead className="text-right">Action</TableHead>
+                <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? (
+              {loading ? (
                 Array.from({ length: 10 }).map((_, i) => (
                   <TableRow key={i}>
-                    <TableCell><Skeleton className="h-10 w-[200px]" /></TableCell>
-                    <TableCell><Skeleton className="h-5 w-[120px]" /></TableCell>
-                    <TableCell><Skeleton className="h-5 w-[80px]" /></TableCell>
-                    <TableCell><Skeleton className="h-5 w-[50px] ml-auto" /></TableCell>
-                    <TableCell><Skeleton className="h-5 w-[100px]" /></TableCell>
-                    <TableCell><Skeleton className="h-8 w-[40px] ml-auto" /></TableCell>
+                    {Array.from({ length: 7 }).map((__, j) => (
+                      <TableCell key={j}><Skeleton className="h-4 w-full" /></TableCell>
+                    ))}
                   </TableRow>
                 ))
-              ) : data?.data && data.data.length > 0 ? (
-                data.data.map((user) => (
-                  <TableRow key={user.id} className="group cursor-pointer hover:bg-slate-50">
+              ) : filtered.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-12 text-muted-foreground">
+                    {search ? "No customers match your search." : "No customers found."}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filtered.map((u) => (
+                  <TableRow key={u.uid} className="cursor-pointer hover:bg-slate-50">
                     <TableCell>
-                      <Link href={`/users/${user.id}`} className="flex items-center gap-3 w-full">
-                        <Avatar className="h-10 w-10 border border-slate-200">
-                          <AvatarImage src={user.avatarUrl || undefined} />
-                          <AvatarFallback className="bg-primary/10 text-primary font-medium">
-                            {user.name.substring(0, 2).toUpperCase()}
+                      <div className="flex items-center gap-3">
+                        <Avatar className="h-8 w-8">
+                          <AvatarFallback className="text-xs bg-primary/10 text-primary font-semibold">
+                            {u.name?.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "?"}
                           </AvatarFallback>
                         </Avatar>
-                        <div>
-                          <div className="font-medium text-slate-900 group-hover:text-primary transition-colors">
-                            {user.name}
-                          </div>
-                          {user.email && (
-                            <div className="text-xs text-muted-foreground">{user.email}</div>
-                          )}
-                        </div>
-                      </Link>
+                        <Link href={`/users/${u.uid}`} className="font-medium text-slate-900 hover:text-primary transition-colors">
+                          {u.name || "Unknown"}
+                        </Link>
+                      </div>
                     </TableCell>
+                    <TableCell className="font-mono text-sm text-slate-600">{u.phone}</TableCell>
                     <TableCell>
-                      <Link href={`/users/${user.id}`} className="block w-full font-mono text-sm">
-                        {user.phone}
-                      </Link>
+                      <Badge variant={u.accountStatus === "active" ? "active" : "suspended"} className="uppercase text-[10px]">
+                        {u.accountStatus || "active"}
+                      </Badge>
                     </TableCell>
+                    <TableCell className="text-right font-medium">{u.totalRides ?? 0}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatUGX(u.totalSpent ?? 0)}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{formatRelativeTime(u.lastSeen)}</TableCell>
                     <TableCell>
-                      <Link href={`/users/${user.id}`} className="block w-full">
-                        <Badge variant={user.status === 'active' ? 'active' : 'suspended'}>
-                          {user.status}
-                        </Badge>
-                      </Link>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Link href={`/users/${user.id}`} className="block w-full font-medium">
-                        {user.totalRides}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <Link href={`/users/${user.id}`} className="block w-full text-muted-foreground text-sm">
-                        {formatRelativeTime(user.lastSeen || user.createdAt)}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Link href={`/users/${user.id}`} className="inline-flex items-center justify-center p-2 rounded-full hover:bg-slate-200 text-slate-400 group-hover:text-primary transition-colors">
+                      <Link href={`/users/${u.uid}`} className="text-muted-foreground hover:text-primary">
                         <ChevronRight className="w-4 h-4" />
                       </Link>
                     </TableCell>
                   </TableRow>
                 ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={6} className="h-48 text-center text-muted-foreground">
-                    No customers found matching "{search}"
-                  </TableCell>
-                </TableRow>
               )}
             </TableBody>
           </Table>
         </div>
-        
-        {data?.pagination && (
-          <div className="border-t p-4 flex items-center justify-between bg-slate-50 text-sm text-muted-foreground">
-            <div>
-              Showing {data.data.length} of {data.pagination.total} users
-            </div>
-            {data.pagination.totalPages > 1 && (
-              <div className="flex items-center gap-2">
-                Page {data.pagination.page} of {data.pagination.totalPages}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );
